@@ -23,7 +23,7 @@ services:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
 
-  # run on demand: podman-compose run --rm app <command>
+  # run on demand: podman-compose --profile cli run --rm app <command>
   app:
     build: .
     image: localhost/garden-send:latest

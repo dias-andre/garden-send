@@ -15,9 +15,9 @@ Everything in containers (`docker compose` or `podman-compose`):
 ```sh
 podman-compose --profile cli build
 podman-compose up -d
-podman-compose run --rm app import /data/recipients.csv
-podman-compose run --rm app send
-podman-compose run --rm app status
+podman-compose --profile cli run --rm app import /data/recipients.csv
+podman-compose --profile cli run --rm app send
+podman-compose --profile cli run --rm app status
 ```
 
 `./examples` is mounted on `/data`. The messages can be read at
