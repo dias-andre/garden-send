@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 2s
+
+scrape_configs:
+  - job_name: garden-send
+    static_configs:
+      - targets: ["serve:8080"]

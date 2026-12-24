@@ -4,6 +4,8 @@
 
 ### Added
 
+- `serve` and Prometheus services in the compose file, and a processing dashboard
+  with throughput, queue, workers, memory, CPU and GC.
 - `serve` command: a long-running queue with `POST /campaigns` to trigger load test
   campaigns, an optional `-every` generator and Prometheus metrics on `/metrics`.
 - `campaigns` table; recipients are now unique inside each campaign.

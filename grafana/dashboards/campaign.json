@@ -451,6 +451,48 @@
         "overrides": []
       },
       "options": {}
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Load test campaigns",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "garden-send"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "garden-send"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT c.id AS \"Campaign\", c.subject AS \"Subject\", count(d.id) AS \"Recipients\",\n  count(*) FILTER (WHERE d.status = 'sent') AS \"Sent\",\n  count(*) FILTER (WHERE d.status = 'failed') AS \"Failed\",\n  count(*) FILTER (WHERE d.status = 'pending') AS \"Pending\",\n  extract(epoch FROM coalesce(max(d.finished_at), now()) - c.created_at) AS \"Seconds\"\nFROM campaigns c JOIN deliveries d ON d.campaign_id = c.id\nGROUP BY c.id ORDER BY c.id DESC LIMIT 20"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    }
+  ],
+  "links": [
+    {
+      "type": "link",
+      "title": "Processing",
+      "url": "/d/garden-send-processing",
+      "keepTime": true,
+      "icon": "dashboard"
     }
   ]
 }

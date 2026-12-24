@@ -45,6 +45,30 @@ services:
       postgres:
         condition: service_healthy
 
+  # long-running sender for load tests: POST /campaigns triggers a campaign.
+  # SERVE_EVERY=1m also creates random ones on its own.
+  serve:
+    build: .
+    image: localhost/garden-send:latest
+    command: ["serve", "-listen", "0.0.0.0:8080", "-every", "${SERVE_EVERY:-0}"]
+    environment:
+      DATABASE_URL: postgres://garden:garden@postgres:5432/garden?sslmode=disable
+      SMTP_ADDR: mailpit:1025
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  prometheus:
+    image: docker.io/prom/prometheus:v3.17.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
   # run on demand: docker compose --profile cli run --rm app <command>
   app:
     build: .
