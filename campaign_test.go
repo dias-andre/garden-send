@@ -58,6 +58,9 @@ func newCampaign(t *testing.T, size int) *testCampaign {
 		t.Fatal(err)
 	}
 	t.Cleanup(admin.Close)
+	if err := waitForDatabase(ctx, admin); err != nil {
+		t.Fatalf("PostgreSQL is required (podman-compose up -d): %v", err)
+	}
 	schema := fmt.Sprintf("test_%d", time.Now().UnixNano())
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatalf("PostgreSQL is required (podman-compose up -d): %v", err)

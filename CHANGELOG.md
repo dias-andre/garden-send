@@ -17,6 +17,7 @@
   processes do not send the same delivery.
 - Time limit for idle transactions, so abandoned row locks are released.
 - Only local SMTP servers are accepted.
+- Waits for a database which is still starting.
 - `send` exits with an error if a result could not be saved.
 - `status` command: delivery counts and the errors of failed deliveries.
 - Dockerfile and Docker Compose file with the app, PostgreSQL and Mailpit.

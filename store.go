@@ -47,12 +47,34 @@ func openStore(ctx context.Context, url string, maxConns int, idleLimit time.Dur
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
+	if err := waitForDatabase(ctx, pool); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connect to database: %w", err)
+	}
 	// without arguments the statements run in a single implicit transaction
 	if _, err := pool.Exec(ctx, schema); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 	return pool, nil
+}
+
+// waitForDatabase retries for a while, as a database which has just been started
+// refuses connections and not every compose tool waits for its health check.
+func waitForDatabase(ctx context.Context, pool *pgxpool.Pool) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		err := pool.Ping(ctx)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 // insertRecipients adds the recipients as pending deliveries in one statement,
