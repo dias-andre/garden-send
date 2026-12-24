@@ -13,6 +13,8 @@
 
 ### Changed
 
+- `serve` is in the `load` compose profile, so a plain `up` starts only the
+  infrastructure.
 - Upgraded to garden v0.1.1 and removed the `Shutdown` call which worked around
   its early return from `DrainAndShutdown`.
 
