@@ -47,9 +47,11 @@ services:
 
   # long-running sender for load tests: POST /campaigns triggers a campaign.
   # SERVE_EVERY=1m also creates random ones on its own.
+  # Started only with: docker compose --profile load up -d
   serve:
     build: .
     image: localhost/garden-send:latest
+    profiles: ["load"]
     command: ["serve", "-listen", "0.0.0.0:8080", "-every", "${SERVE_EVERY:-0}"]
     environment:
       DATABASE_URL: postgres://garden:garden@postgres:5432/garden?sslmode=disable

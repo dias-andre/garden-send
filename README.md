@@ -20,8 +20,8 @@ docker compose --profile cli run --rm app send
 docker compose --profile cli run --rm app status
 ```
 
-`./examples` is mounted on `/data`. `up` also starts the long-running mode used for
-[load tests](#load-tests). Addresses:
+`./examples` is mounted on `/data`. `up` starts only the infrastructure; the
+long-running mode has its own profile, see [load tests](#load-tests). Addresses:
 
 - <http://127.0.0.1:8025>: received messages (Mailpit)
 - <http://127.0.0.1:3000>: dashboards (Grafana)
@@ -39,8 +39,15 @@ go run . status
 
 ## Load tests
 
-The compose file also starts `serve`, which waits for requests on
-<http://127.0.0.1:8080>. Each one creates a campaign of made-up recipients:
+`serve` stays up and waits for requests on <http://127.0.0.1:8080>. It is in the `load`
+profile:
+
+```sh
+docker compose --profile cli build
+docker compose --profile load up -d
+```
+
+Each request creates a campaign of made-up recipients:
 
 ```sh
 curl -X POST 'http://127.0.0.1:8080/campaigns?size=1000'
@@ -51,7 +58,8 @@ curl -X POST 'http://127.0.0.1:8080/campaigns?size=1000&fail=0.2'
 To get random campaigns (size, subject and up to 20% failures) on their own:
 
 ```sh
-SERVE_EVERY=1m docker compose up -d serve   # docker compose up -d serve to stop it
+SERVE_EVERY=1m docker compose --profile load up -d serve
+docker compose --profile load up -d serve                  # back to requests only
 ```
 
 `serve` sends 100 e-mails per second with 16 workers; `serve -h` lists the flags, which
@@ -129,7 +137,8 @@ second one kills the process.
 
 ## Limitations
 
-- `import` and `send` handle one campaign per database. To start over: `docker compose down -v`.
+- `import` and `send` handle one campaign per database. To start over:
+  `docker compose --profile cli --profile load down -v`.
 - `send` does not store the message: pass the same `-subject` and `-body-file` when resuming.
 - Retries are counted from zero again after a restart; the `retries` column
   accumulates all runs, but not an attempt cut short by a crash.
