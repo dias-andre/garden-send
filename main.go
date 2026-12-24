@@ -150,6 +150,10 @@ func runSend(ctx context.Context, databaseURL string, args []string, out io.Writ
 	if ctx.Err() != nil {
 		fmt.Fprintln(out, "interrupted: the remaining deliveries are still pending")
 	}
+	// garden reports a drain as successful even if the hooks failed
+	if n := c.unsaved.Load(); n > 0 {
+		return fmt.Errorf("%d results could not be saved: those deliveries are still pending", n)
+	}
 	return nil
 }
 

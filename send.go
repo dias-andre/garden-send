@@ -58,7 +58,7 @@ type campaign struct {
 	sendConfig
 	pool *pgxpool.Pool
 
-	sent, skipped, failed atomic.Int64
+	sent, skipped, failed, unsaved atomic.Int64
 }
 
 // deliver runs one attempt. It locks the row for the whole attempt, so another
@@ -192,6 +192,7 @@ func (c *campaign) run(ctx context.Context) error {
 		CommitSuccess: c.commitSuccess,
 		CommitFailed:  c.commitFailed,
 		OnHookError: func(_ context.Context, d *delivery, err error) {
+			c.unsaved.Add(1)
 			log.Printf("delivery #%d to %s: could not save the result: %v", d.ID, d.Recipient, err)
 		},
 	})
