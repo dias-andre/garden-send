@@ -12,4 +12,4 @@
   processes do not send the same delivery.
 - Only local SMTP servers are accepted.
 - `status` command: delivery counts and the errors of failed deliveries.
-- Docker Compose file with PostgreSQL and Mailpit.
+- Dockerfile and Docker Compose file with the app, PostgreSQL and Mailpit.

@@ -23,5 +23,21 @@ services:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
 
+  # run on demand: podman-compose run --rm app <command>
+  app:
+    build: .
+    image: localhost/garden-send:latest
+    profiles: ["cli"]
+    environment:
+      DATABASE_URL: postgres://garden:garden@postgres:5432/garden?sslmode=disable
+      SMTP_ADDR: mailpit:1025
+    volumes:
+      - ./examples:/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
 volumes:
   pgdata:
