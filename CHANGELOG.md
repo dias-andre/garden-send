@@ -6,5 +6,10 @@
 
 - `import` command: loads recipients from a CSV file in a single statement,
   skipping repeated addresses.
+- `send` command: sends the pending deliveries through `garden.PersistentQueue`,
+  with rate limit, retries, exponential backoff and clean stop on Ctrl+C.
+- Row locking with `SELECT ... FOR UPDATE SKIP LOCKED`, so concurrent `send`
+  processes do not send the same delivery.
+- Only local SMTP servers are accepted.
 - `status` command: delivery counts and the errors of failed deliveries.
 - Docker Compose file with PostgreSQL and Mailpit.

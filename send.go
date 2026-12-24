@@ -1,0 +1,225 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"sync/atomic"
+	"time"
+
+	"github.com/dias-andre/garden"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// dbTimeout bounds each database step, as the hooks and the worker receive no
+// context which is cancelled on shutdown.
+const dbTimeout = 10 * time.Second
+
+// delivery is the item of the queue. A queue runs one attempt of an item at a
+// time, so its fields need no lock.
+type delivery struct {
+	ID        int64
+	Recipient string
+
+	// tx holds the row lock from a successful send until CommitSuccess.
+	tx pgx.Tx
+}
+
+type sendConfig struct {
+	smtpAddress string
+	message     message
+	timeout     time.Duration
+
+	workers int
+	retries int
+	backoff time.Duration
+	rate    int
+	per     time.Duration
+}
+
+func (c sendConfig) validate() error {
+	// garden accepts these values and then hangs or stops limiting
+	switch {
+	case c.workers < 1:
+		return errors.New("workers must be at least 1")
+	case c.retries < 0:
+		return errors.New("retries cannot be negative")
+	case c.rate < 1 || c.per <= 0:
+		return errors.New("rate and per must be positive")
+	case c.timeout <= 0:
+		return errors.New("timeout must be positive")
+	}
+	return nil
+}
+
+type campaign struct {
+	sendConfig
+	pool *pgxpool.Pool
+
+	sent, skipped, failed atomic.Int64
+}
+
+// deliver runs one attempt. It locks the row for the whole attempt, so another
+// process cannot send the same delivery meanwhile. The lock belongs to the
+// transaction: if this process dies, PostgreSQL releases it and the delivery is
+// still pending.
+func (c *campaign) deliver(d *delivery) (err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), c.timeout+2*dbTimeout)
+	defer cancel()
+
+	tx, err := c.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() {
+		// after a successful send CommitSuccess owns the transaction
+		if d.tx == nil {
+			_ = tx.Rollback(context.Background())
+		}
+	}()
+
+	var id int64
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM deliveries
+		WHERE id = $1 AND status = 'pending'
+		FOR UPDATE SKIP LOCKED`, d.ID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// another process is sending it or already finished it
+		c.skipped.Add(1)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lock delivery: %w", err)
+	}
+
+	if sendErr := c.send(ctx, d); sendErr != nil {
+		// recorded here because garden has no hook between retries
+		if _, err := tx.Exec(ctx, `
+			UPDATE deliveries
+			SET retries = retries + (last_error IS NOT NULL)::int, last_error = $2
+			WHERE id = $1`, d.ID, sendErr.Error()); err != nil {
+			return errors.Join(sendErr, fmt.Errorf("record error: %w", err))
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return errors.Join(sendErr, fmt.Errorf("record error: %w", err))
+		}
+		log.Printf("delivery #%d to %s: %v", d.ID, d.Recipient, sendErr)
+		return sendErr
+	}
+
+	d.tx = tx
+	return nil
+}
+
+func (c *campaign) send(ctx context.Context, d *delivery) error {
+	data, err := c.message.render(d.ID, d.Recipient)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	return sendMail(ctx, c.smtpAddress, c.message.from.Address, d.Recipient, data)
+}
+
+func (c *campaign) commitSuccess(ctx context.Context, d *delivery) error {
+	if d.tx == nil {
+		return nil // skipped: the worker has no way to tell garden
+	}
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	tx := d.tx
+	d.tx = nil
+	defer tx.Rollback(context.Background()) // no-op after the commit
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE deliveries
+		SET status = 'sent', retries = retries + (last_error IS NOT NULL)::int
+		WHERE id = $1`, d.ID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	c.sent.Add(1)
+	return nil
+}
+
+func (c *campaign) commitFailed(ctx context.Context, d *delivery, cause error, _ int) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	// the retries column is kept by the worker, which also counts earlier runs
+	tag, err := c.pool.Exec(ctx, `
+		UPDATE deliveries SET status = 'failed', last_error = $2
+		WHERE id = $1 AND status = 'pending'`, d.ID, cause.Error())
+	if err != nil {
+		return err
+	}
+	c.failed.Add(tag.RowsAffected())
+	return nil
+}
+
+// loadPending reads without locking: each attempt locks its own row.
+func loadPending(ctx context.Context, pool *pgxpool.Pool) ([]*delivery, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT id, recipient FROM deliveries WHERE status = 'pending' ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("load pending: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*delivery, error) {
+		d := &delivery{}
+		return d, row.Scan(&d.ID, &d.Recipient)
+	})
+}
+
+// run sends the pending deliveries. Cancelling ctx stops it cleanly: running
+// attempts finish and the others stay pending.
+func (c *campaign) run(ctx context.Context) error {
+	pending, err := loadPending(ctx, c.pool)
+	if err != nil {
+		return err
+	}
+	log.Printf("sending %d pending deliveries", len(pending))
+
+	queue, err := garden.NewPersistentQueue(c.deliver, c.workers, garden.PersistentHooks[*delivery]{
+		// required by garden, but only Push calls it: import inserts the rows
+		CommitPending: func(context.Context, *delivery) error {
+			return errors.New("deliveries are added by import, not by Push")
+		},
+		CommitSuccess: c.commitSuccess,
+		CommitFailed:  c.commitFailed,
+		OnHookError: func(_ context.Context, d *delivery, err error) {
+			log.Printf("delivery #%d to %s: could not save the result: %v", d.ID, d.Recipient, err)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	queue.WithRetries(c.retries).
+		WithBackoff(exponential(c.backoff)).
+		WithRateLimit(c.rate, c.per)
+
+	if err := queue.Restore(pending...); err != nil {
+		return fmt.Errorf("restore: %w", err)
+	}
+	queue.Serve(ctx)
+
+	// Draining has its own context: ctx already stops the queue through Serve.
+	err = queue.DrainAndShutdown(context.Background())
+	if errors.Is(err, garden.ErrQueueClosed) {
+		// If ctx was cancelled before the drain began, DrainAndShutdown returned
+		// without waiting for the running attempts.
+		err = queue.Shutdown(context.Background())
+	}
+	return err
+}
+
+// exponential doubles base on each retry, up to 30 times base.
+func exponential(base time.Duration) func(int) time.Duration {
+	return func(retry int) time.Duration {
+		return min(base<<min(retry-1, 5), 30*base)
+	}
+}

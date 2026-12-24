@@ -9,7 +9,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/mail"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 )
 
 const (
@@ -19,9 +23,11 @@ const (
 
 commands:
   import <file.csv>  add the recipients of a CSV file as pending deliveries
+  send [flags]       send the pending deliveries (see send -h)
   status             show the state of the campaign
 
-The database is read from DATABASE_URL.`
+The database is read from DATABASE_URL, and the SMTP server of send from
+SMTP_ADDR or -smtp.`
 )
 
 func main() {
@@ -42,6 +48,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch command, args := args[0], args[1:]; command {
 	case "import":
 		return runImport(ctx, databaseURL, args, out)
+	case "send":
+		return runSend(ctx, databaseURL, args, out)
 	case "status":
 		return runStatus(ctx, databaseURL, out)
 	default:
@@ -75,6 +83,70 @@ func runImport(ctx context.Context, databaseURL string, args []string, out io.Wr
 		return err
 	}
 	fmt.Fprintf(out, "imported %d recipients, %d already there\n", added, int64(len(recipients))-added)
+	return nil
+}
+
+func runSend(ctx context.Context, databaseURL string, args []string, out io.Writer) error {
+	var config sendConfig
+	flags := flag.NewFlagSet("send", flag.ContinueOnError)
+	smtpAddress := flags.String("smtp", cmp.Or(os.Getenv("SMTP_ADDR"), "127.0.0.1:1025"), "local SMTP server")
+	from := flags.String("from", "campaign@garden-send.test", "sender address")
+	flags.StringVar(&config.message.subject, "subject", "Hello from garden-send", "message subject")
+	bodyFile := flags.String("body-file", "", "file with the plain text body")
+	flags.IntVar(&config.workers, "workers", 4, "concurrent sends")
+	flags.IntVar(&config.retries, "retries", 3, "retries of a failed delivery")
+	flags.DurationVar(&config.backoff, "backoff", 500*time.Millisecond, "delay before the first retry, doubled on each one")
+	flags.IntVar(&config.rate, "rate", 10, "attempts allowed in each -per interval")
+	flags.DurationVar(&config.per, "per", time.Second, "rate limit interval")
+	flags.DurationVar(&config.timeout, "timeout", 10*time.Second, "limit of each SMTP attempt")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if err := config.validate(); err != nil {
+		return err
+	}
+
+	var err error
+	if config.message.from, err = mail.ParseAddress(*from); err != nil {
+		return fmt.Errorf("-from: %w", err)
+	}
+	config.message.body = "This is a test campaign.\n"
+	if *bodyFile != "" {
+		body, err := os.ReadFile(*bodyFile)
+		if err != nil {
+			return err
+		}
+		config.message.body = string(body)
+	}
+
+	// The first signal stops cleanly. It also restores the default behaviour, so
+	// a second one kills the process.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop)
+
+	if config.smtpAddress, err = localAddress(ctx, *smtpAddress); err != nil {
+		return err
+	}
+
+	// each worker may hold one locked row, plus room for the other queries
+	pool, err := openStore(ctx, databaseURL, config.workers+2)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	c := &campaign{sendConfig: config, pool: pool}
+	if err := c.run(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "sent: %d, failed: %d, skipped: %d\n", c.sent.Load(), c.failed.Load(), c.skipped.Load())
+	if ctx.Err() != nil {
+		fmt.Fprintln(out, "interrupted: the remaining deliveries are still pending")
+	}
 	return nil
 }
 
