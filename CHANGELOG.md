@@ -10,6 +10,7 @@
   with rate limit, retries, exponential backoff and clean stop on Ctrl+C.
 - Row locking with `SELECT ... FOR UPDATE SKIP LOCKED`, so concurrent `send`
   processes do not send the same delivery.
+- Time limit for idle transactions, so abandoned row locks are released.
 - Only local SMTP servers are accepted.
 - `status` command: delivery counts and the errors of failed deliveries.
 - Dockerfile and Docker Compose file with the app, PostgreSQL and Mailpit.

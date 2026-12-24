@@ -72,7 +72,7 @@ func runImport(ctx context.Context, databaseURL string, args []string, out io.Wr
 		return err
 	}
 
-	pool, err := openStore(ctx, databaseURL, 1)
+	pool, err := openStore(ctx, databaseURL, 1, 0)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func runSend(ctx context.Context, databaseURL string, args []string, out io.Writ
 	}
 
 	// each worker may hold one locked row, plus room for the other queries
-	pool, err := openStore(ctx, databaseURL, config.workers+2)
+	pool, err := openStore(ctx, databaseURL, config.workers+2, config.timeout+2*dbTimeout)
 	if err != nil {
 		return err
 	}
@@ -144,6 +144,9 @@ func runSend(ctx context.Context, databaseURL string, args []string, out io.Writ
 		return err
 	}
 	fmt.Fprintf(out, "sent: %d, failed: %d, skipped: %d\n", c.sent.Load(), c.failed.Load(), c.skipped.Load())
+	if c.skipped.Load() > 0 {
+		fmt.Fprintln(out, "skipped deliveries were held or finished by another process: check status")
+	}
 	if ctx.Err() != nil {
 		fmt.Fprintln(out, "interrupted: the remaining deliveries are still pending")
 	}
@@ -151,7 +154,7 @@ func runSend(ctx context.Context, databaseURL string, args []string, out io.Writ
 }
 
 func runStatus(ctx context.Context, databaseURL string, out io.Writer) error {
-	pool, err := openStore(ctx, databaseURL, 1)
+	pool, err := openStore(ctx, databaseURL, 1, 0)
 	if err != nil {
 		return err
 	}

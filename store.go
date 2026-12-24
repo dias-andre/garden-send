@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,12 +29,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS deliveries_recipient_key
 `
 
 // openStore connects to the database and creates the schema if needed.
-func openStore(ctx context.Context, url string, maxConns int) (*pgxpool.Pool, error) {
+//
+// idleLimit bounds how long a transaction may sit idle, so the row locks of a
+// sender which vanished without closing its connection are eventually released.
+func openStore(ctx context.Context, url string, maxConns int, idleLimit time.Duration) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 	config.MaxConns = int32(maxConns)
+	if idleLimit > 0 {
+		config.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] =
+			strconv.FormatInt(idleLimit.Milliseconds(), 10)
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
