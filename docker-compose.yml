@@ -45,7 +45,7 @@ services:
       postgres:
         condition: service_healthy
 
-  # run on demand: podman-compose --profile cli run --rm app <command>
+  # run on demand: docker compose --profile cli run --rm app <command>
   app:
     build: .
     image: localhost/garden-send:latest

@@ -4,6 +4,7 @@
 
 ### Added
 
+- README uses `docker compose` and describes the dashboard.
 - Grafana in the compose file, with the PostgreSQL data source and a campaign
   dashboard provisioned. Mailpit accepts simulated failures (chaos mode).
 - `metrics` command and the `delivery_attempts` table, with `created_at` and

@@ -10,27 +10,49 @@ messages, as that cannot be detected.
 
 ## Running
 
-Everything in containers (`docker compose` or `podman-compose`):
+Everything in containers, with Docker Compose:
 
 ```sh
-podman-compose --profile cli build
-podman-compose up -d
-podman-compose --profile cli run --rm app import /data/recipients.csv
-podman-compose --profile cli run --rm app send
-podman-compose --profile cli run --rm app status
+docker compose --profile cli build
+docker compose up -d
+docker compose --profile cli run --rm app import /data/recipients.csv
+docker compose --profile cli run --rm app send
+docker compose --profile cli run --rm app status
 ```
 
 `./examples` is mounted on `/data`. The messages can be read at
-<http://127.0.0.1:8025>.
+<http://127.0.0.1:8025> and the dashboard at <http://127.0.0.1:3000>.
 
 Or with a local Go 1.27 and only the services in containers:
 
 ```sh
-podman-compose up -d
+docker compose up -d
 go run . import examples/recipients.csv
 go run . send
 go run . status
 ```
+
+## Dashboard
+
+Grafana starts with the compose file and opens the campaign dashboard without login:
+pending, sent and failed deliveries, progress, retries, attempts per second, send
+duration and errors. It refreshes every 5 seconds and shows the last 15 minutes, so
+widen the time range to see an older campaign. The "Rate limit" box only draws the
+reference line: set it to the `-rate` you used. The panels show errors until the first
+`import` or `send` creates the tables.
+
+Five recipients make a dull chart. To see something, send more of them and let Mailpit
+reject some with a temporary error:
+
+```sh
+{ echo email; for i in $(seq 1 2000); do echo "user$i@example.com"; done; } > examples/load.csv
+curl -X PUT http://127.0.0.1:8025/api/v1/chaos -d '{"Recipient":{"ErrorCode":451,"Probability":25}}'
+docker compose --profile cli run --rm app import /data/load.csv
+docker compose --profile cli run --rm app send -rate 20 -retries 2
+```
+
+Set `Probability` back to 0 afterwards. The ports are bound to `127.0.0.1` and the
+passwords are fixed: this setup is for local use only.
 
 ## Commands
 
@@ -70,7 +92,7 @@ second one kills the process.
 
 ## Limitations
 
-- One campaign per database. To start over: `podman-compose down -v`.
+- One campaign per database. To start over: `docker compose down -v`.
 - The message is not stored: pass the same `-subject` and `-body-file` when resuming.
 - Retries are counted from zero again after a restart; the `retries` column
   accumulates all runs, but not an attempt cut short by a crash.
@@ -84,7 +106,7 @@ The tests need the PostgreSQL of the compose file (or `TEST_DATABASE_URL`). Each
 uses its own schema and an SMTP server inside the test.
 
 ```sh
-podman-compose up -d postgres
+docker compose up -d postgres
 go test -race -v ./...
 ```
 

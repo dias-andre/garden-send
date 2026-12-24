@@ -2,5 +2,6 @@
 *.test
 *.out
 .env
+examples/load.csv
 go.work
 go.work.sum
