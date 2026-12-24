@@ -1,0 +1,4 @@
+/garden-send
+*.test
+*.out
+.env

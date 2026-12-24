@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// The advisory lock serializes concurrent processes creating the schema, which
+// CREATE ... IF NOT EXISTS alone does not.
+const schema = `
+SELECT pg_advisory_xact_lock(hashtext('garden-send schema'));
+
+CREATE TABLE IF NOT EXISTS deliveries (
+	id         BIGINT  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	recipient  TEXT    NOT NULL,
+	status     TEXT    NOT NULL DEFAULT 'pending'
+	           CHECK (status IN ('pending', 'sent', 'failed')),
+	retries    INTEGER NOT NULL DEFAULT 0,
+	last_error TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS deliveries_recipient_key
+	ON deliveries (lower(recipient));
+`
+
+// openStore connects to the database and creates the schema if needed.
+func openStore(ctx context.Context, url string, maxConns int) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	config.MaxConns = int32(maxConns)
+
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	// without arguments the statements run in a single implicit transaction
+	if _, err := pool.Exec(ctx, schema); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("create schema: %w", err)
+	}
+	return pool, nil
+}
+
+// insertRecipients adds the recipients as pending deliveries in one statement,
+// so either all of them are imported or none. It returns how many were new.
+func insertRecipients(ctx context.Context, pool *pgxpool.Pool, recipients []string) (int64, error) {
+	tag, err := pool.Exec(ctx, `
+		INSERT INTO deliveries (recipient)
+		SELECT r FROM unnest($1::text[]) WITH ORDINALITY AS t(r, n) ORDER BY n
+		ON CONFLICT DO NOTHING`, recipients)
+	if err != nil {
+		return 0, fmt.Errorf("insert recipients: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+type statusReport struct {
+	Pending, Sent, Failed int
+	Failures              []failure
+}
+
+type failure struct {
+	ID        int64
+	Recipient string
+	Retries   int
+	LastError string
+}
+
+func loadStatus(ctx context.Context, pool *pgxpool.Pool) (statusReport, error) {
+	var report statusReport
+	// one snapshot for both queries, so the counts match the list
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return report, err
+	}
+	defer tx.Rollback(ctx)
+
+	err = tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status = 'pending'),
+		       count(*) FILTER (WHERE status = 'sent'),
+		       count(*) FILTER (WHERE status = 'failed')
+		FROM deliveries`).Scan(&report.Pending, &report.Sent, &report.Failed)
+	if err != nil {
+		return report, fmt.Errorf("count deliveries: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT id, recipient, retries, coalesce(last_error, '') AS last_error
+		FROM deliveries WHERE status = 'failed' ORDER BY id`)
+	if err != nil {
+		return report, fmt.Errorf("list failures: %w", err)
+	}
+	report.Failures, err = pgx.CollectRows(rows, pgx.RowToStructByPos[failure])
+	if err != nil {
+		return report, fmt.Errorf("list failures: %w", err)
+	}
+	return report, nil
+}
