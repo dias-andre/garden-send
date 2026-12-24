@@ -37,6 +37,15 @@ go run . send
 go run . status
 ```
 
+To stop everything, name both profiles:
+
+```sh
+docker compose --profile cli --profile load down
+```
+
+The database is kept; add `-v` to delete it too. A plain `down` may leave `serve`
+running, and then `podman-compose` fails to remove the services and the network it uses.
+
 ## Load tests
 
 `serve` stays up and waits for requests on <http://127.0.0.1:8080>. It is in the `load`
