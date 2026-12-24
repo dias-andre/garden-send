@@ -86,4 +86,46 @@ go test -race -v ./...
 it, checks that everyone got the message and logs how many got it twice. With 4
 workers, 45 runs gave between 1 and 4 duplicates and nobody was left out.
 
-See [FEEDBACK.md](FEEDBACK.md) for what was found while using garden.
+## History of the findings in garden
+
+garden-send exists to try garden as a real user would. This is what happened so far.
+
+### 1. Built on v0.1.0 (2026-12-24)
+
+Writing the tool with only the public API produced the 20 notes in
+[FEEDBACK.md](FEEDBACK.md): bugs, missing features, awkward spots and gaps in the
+documentation. The four bugs were reproduced with small programs:
+
+| # | Problem in v0.1.0 | Consequence |
+|---|---|---|
+| 1 | A worker count of 0 or less was accepted | Nothing ran, or `Serve` panicked |
+| 2 | A rate limit of 0 was accepted | The limit was silently disabled |
+| 3 | The rate limiter started with a full bucket | 19 starts in the first second at 10/s |
+| 4 | `DrainAndShutdown` returned at once if `Serve` had been cancelled | A running send could be cut off on exit |
+
+garden-send works around 1, 2 and 4: it validates its flags and calls `Shutdown` after
+the drain. Testing also showed two problems in garden-send itself, both fixed: `send`
+exited with success when a result could not be saved, and it failed to start while
+PostgreSQL was still coming up.
+
+### 2. Retest of the fixes (`fix/v0.1.1-bugs`, c00903a)
+
+The fixes were tried through a `go.work` before the v0.1.1 release:
+
+| # | Result on the branch |
+|---|---|
+| 1 | `NewPersistentQueue` returns an error and `NewQueue` panics |
+| 2 | `WithRateLimit` panics |
+| 3 | 10 starts in the first second at 10/s |
+| 4 | It waits for the running items, then returns `ErrQueueClosed` |
+
+The `PersistentQueue` API, missing from the garden README (note 18), was added too.
+
+Nothing broke in garden-send. Without the initial burst a campaign takes about one
+`-per` interval longer: 100 recipients at 10/s went from 9.07s to 9.93s.
+
+### Still open
+
+- garden-send still requires v0.1.0, so its workarounds stay until it moves to v0.1.1.
+- Above 100/s the limiter still allows a small excess (1009 starts at 1000/s).
+- Notes 5 to 17, 19 and 20 were not part of this retest.

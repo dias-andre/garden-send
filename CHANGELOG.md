@@ -4,6 +4,8 @@
 
 ### Added
 
+- Git ignores `go.work` and `go.work.sum`.
+- README section with the history of the findings in garden.
 - README and FEEDBACK with the findings about garden, including a retest of the
   fixes planned for garden v0.1.1.
 
