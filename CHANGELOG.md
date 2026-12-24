@@ -4,6 +4,9 @@
 
 ### Added
 
+- Integration tests for killed, interrupted and concurrent campaigns, retries
+  and repeated imports.
+
 - `import` command: loads recipients from a CSV file in a single statement,
   skipping repeated addresses.
 - `send` command: sends the pending deliveries through `garden.PersistentQueue`,
