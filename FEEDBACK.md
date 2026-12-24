@@ -52,8 +52,8 @@ code or from writing this tool.
 14. **`CommitPending` is required even if `Push` is never called.** A queue fed only by
     `Restore` needs a dummy function.
 15. **(verified) Backoff holds the worker.** With one worker and a 300 ms backoff, a
-    healthy item behind a failing one waited for the retries. A few bad addresses can
-    stall the whole campaign. Scheduling the retry instead of sleeping would avoid it.
+    healthy item behind a failing one waited for the whole first backoff. A few bad
+    addresses can slow down the whole campaign. Scheduling the retry instead of sleeping would avoid it.
 16. **A transaction cannot span the worker and `CommitSuccess` cleanly.** They share
     nothing but the item, so the open `pgx.Tx` travels inside it. The worker and the
     hooks returning or receiving a per-attempt value or context would help.
