@@ -129,3 +129,17 @@ but harmless, and needed while `go.mod` requires v0.1.0.
 garden-send now requires v0.1.1. Items 1 to 4 and 18 are fixed, and the README FAQ now
 states the excess above 100/s. The `Shutdown` workaround of `send.go` was removed. Where
 this file says that `go.mod` requires v0.1.0, it describes the retest before the release.
+
+## Long-running use (`serve`, v0.1.1)
+
+A queue kept running and fed in batches with `Restore` worked: batches arriving during a
+run were accepted, and stopping and restarting lost nothing.
+
+- **Item 15 is easy to see.** With 20% of the attempts failing, 16 workers and backoff
+  starting at 500ms, one sample had 12 workers waiting in a backoff and none sending.
+- **Item 13 matters more here.** Queue size, busy workers and retries had to be counted
+  in the hooks, the worker and the backoff function. The number of items waiting can
+  only be inferred.
+- **The queue has no size limit.** Triggers faster than the rate make it grow. About
+  1900 queued items were not a problem (25 MB of resident memory for the process), but
+  there is no way to apply back pressure without counting outside the queue.

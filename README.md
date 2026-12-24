@@ -32,11 +32,40 @@ go run . send
 go run . status
 ```
 
+## Load tests
+
+The compose file also starts `serve`, which waits for requests on
+<http://127.0.0.1:8080>. Each one creates a campaign of made-up recipients:
+
+```sh
+curl -X POST 'http://127.0.0.1:8080/campaigns?size=1000'
+curl -X POST 'http://127.0.0.1:8080/campaigns?size=1000&fail=0.2'
+```
+
+`fail` is the share of attempts which fail on purpose, before reaching the SMTP server.
+To get random campaigns (size, subject and up to 20% failures) on their own:
+
+```sh
+SERVE_EVERY=1m docker compose up -d serve   # docker compose up -d serve to stop it
+```
+
+`serve` sends 100 e-mails per second with 16 workers; `serve -h` lists the flags, which
+in compose go in the `command` of the service. Stopping it leaves the unfinished
+deliveries pending, and they are restored on the next start. `send` ignores them, and
+`serve` ignores the imported ones. Mailpit keeps only the latest 500 messages.
+
 ## Dashboard
 
-Grafana starts with the compose file and opens the campaign dashboard without login:
+Grafana starts with the compose file, without login, and has two dashboards.
+
+**garden-send processing** follows `serve` through Prometheus: e-mails and attempts per
+second, retries, queue size, busy and backoff workers, send duration, memory, goroutines,
+CPU and GC pauses. Memory is that of the whole process: goroutines share it, so there is
+no figure per worker.
+
+**garden-send campaign** (the home page) reads the database:
 pending, sent and failed deliveries, progress, retries, attempts per second, send
-duration and errors. It refreshes every 5 seconds and shows the last 15 minutes, so
+duration, errors and the load test campaigns. It refreshes every 5 seconds and shows the last 15 minutes, so
 widen the time range to see an older campaign. The "Rate limit" box only draws the
 reference line: set it to the `-rate` you used. The panels show errors until the first
 `import` or `send` creates the tables.
@@ -62,6 +91,8 @@ passwords are fixed: this setup is for local use only.
 - `send`: sends the pending deliveries. `send -h` lists the flags for the message,
   workers, rate limit, retries, backoff and timeout.
 - `status`: counts by status and the errors of the failed deliveries.
+- `serve`: stays up with a running queue and sends load test campaigns. See
+  [Load tests](#load-tests).
 - `metrics`: exports a JSON summary (counts, retries, send duration, most common
   errors). With `-format csv`, one line per attempt.
 
@@ -69,7 +100,8 @@ passwords are fixed: this setup is for local use only.
 
 ## Delivery state
 
-The `deliveries` table has an id, the recipient, a status (`pending`, `sent`,
+Load test campaigns are rows of `campaigns`, and a recipient is unique inside its
+campaign. The `deliveries` table has an id, the recipient, a status (`pending`, `sent`,
 `failed`), the number of retries and the last error.
 It also has `created_at` and `finished_at`. Each SMTP attempt is a row of
 `delivery_attempts`, with its start, duration and error, written in the same transaction
@@ -92,7 +124,7 @@ second one kills the process.
 
 ## Limitations
 
-- One campaign per database. To start over: `docker compose down -v`.
+- `import` and `send` handle one campaign per database. To start over: `docker compose down -v`.
 - The message is not stored: pass the same `-subject` and `-body-file` when resuming.
 - Retries are counted from zero again after a restart; the `retries` column
   accumulates all runs, but not an attempt cut short by a crash.

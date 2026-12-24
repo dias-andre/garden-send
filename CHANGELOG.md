@@ -4,6 +4,7 @@
 
 ### Added
 
+- README section on load tests and FEEDBACK notes on long-running use.
 - `serve` and Prometheus services in the compose file, and a processing dashboard
   with throughput, queue, workers, memory, CPU and GC.
 - `serve` command: a long-running queue with `POST /campaigns` to trigger load test
