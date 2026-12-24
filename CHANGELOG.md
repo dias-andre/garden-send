@@ -4,6 +4,8 @@
 
 ### Added
 
+- README and FEEDBACK with the findings about garden.
+
 - Integration tests for killed, interrupted and concurrent campaigns, retries
   and repeated imports.
 
