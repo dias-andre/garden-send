@@ -20,8 +20,13 @@ docker compose --profile cli run --rm app send
 docker compose --profile cli run --rm app status
 ```
 
-`./examples` is mounted on `/data`. The messages can be read at
-<http://127.0.0.1:8025> and the dashboard at <http://127.0.0.1:3000>.
+`./examples` is mounted on `/data`. `up` also starts the long-running mode used for
+[load tests](#load-tests). Addresses:
+
+- <http://127.0.0.1:8025>: received messages (Mailpit)
+- <http://127.0.0.1:3000>: dashboards (Grafana)
+- <http://127.0.0.1:8080>: load test trigger and `/metrics` (`serve`)
+- <http://127.0.0.1:9090>: Prometheus
 
 Or with a local Go 1.27 and only the services in containers:
 
@@ -96,7 +101,7 @@ passwords are fixed: this setup is for local use only.
 - `metrics`: exports a JSON summary (counts, retries, send duration, most common
   errors). With `-format csv`, one line per attempt.
 
-`DATABASE_URL` selects the database and `SMTP_ADDR` (or `send -smtp`) the server.
+`DATABASE_URL` selects the database and `SMTP_ADDR` (or `-smtp` in `send` and `serve`) the server.
 
 ## Delivery state
 
@@ -125,7 +130,7 @@ second one kills the process.
 ## Limitations
 
 - `import` and `send` handle one campaign per database. To start over: `docker compose down -v`.
-- The message is not stored: pass the same `-subject` and `-body-file` when resuming.
+- `send` does not store the message: pass the same `-subject` and `-body-file` when resuming.
 - Retries are counted from zero again after a restart; the `retries` column
   accumulates all runs, but not an attempt cut short by a crash.
 - Failed deliveries are not sent again.
