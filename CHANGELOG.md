@@ -4,7 +4,8 @@
 
 ### Added
 
-- README and FEEDBACK with the findings about garden.
+- README and FEEDBACK with the findings about garden, including a retest of the
+  fixes planned for garden v0.1.1.
 
 - Integration tests for killed, interrupted and concurrent campaigns, retries
   and repeated imports.

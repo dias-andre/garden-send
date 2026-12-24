@@ -6,19 +6,19 @@ code or from writing this tool.
 
 ## Bugs
 
-1. **(verified) `count = 0` is accepted and the queue never runs anything.**
+1. _Fixed on `fix/v0.1.1-bugs`._ **(verified) `count = 0` is accepted and the queue never runs anything.**
    `DrainAndShutdown` only returns when its context expires. A negative count panics in
    `Serve` with `makechan: size out of range`. `NewPersistentQueue` could return an
    error.
-2. **(verified) `WithRateLimit(0, time.Second)` and `WithRateLimit(1, 0)` disable the
+2. _Fixed on `fix/v0.1.1-bugs`._ **(verified) `WithRateLimit(0, time.Second)` and `WithRateLimit(1, 0)` disable the
    limit** instead of failing. A zero coming from a config file turns into unlimited
    sending, which is the dangerous direction.
-3. **(verified) The rate limit allows about twice the rate in the first window.** With
+3. _Fixed on `fix/v0.1.1-bugs`._ **(verified) The rate limit allows about twice the rate in the first window.** With
    `WithRateLimit(10, time.Second)`, 19 items started in the first second, because the
    bucket starts full and refills meanwhile. The README says no more than `items` jobs
    start within each interval. The burst repeats after every restart, which matters for
    SMTP providers.
-4. **(verified) `DrainAndShutdown` may return before running items finish.** If the
+4. _Fixed on `fix/v0.1.1-bugs`._ **(verified) `DrainAndShutdown` may return before running items finish.** If the
    `Serve` context is cancelled before the drain starts, it returns `ErrQueueClosed`
    immediately. A program which exits then cuts a send in half. The fix on the caller's
    side is to call `Shutdown` afterwards, which is easy to miss. The documentation of
@@ -63,7 +63,7 @@ code or from writing this tool.
 
 ## Documentation
 
-18. The "API" section of the README covers only `Queue`. `NewPersistentQueue`,
+18. _Addressed on `fix/v0.1.1-bugs`._ The "API" section of the README covers only `Queue`. `NewPersistentQueue`,
     `Restore` and the `PersistentQueue` versions of `Serve`, `Shutdown` and
     `DrainAndShutdown` are only in the code comments.
 19. `docs/walkthrough.md` does not cover `PersistentQueue`, whose internals differ (for
@@ -79,3 +79,47 @@ code or from writing this tool.
 - Separating `Restore` from `Push` made resuming simple, and leaving reads to the
   caller made row locking possible.
 - Hooks running concurrently caused no trouble, and the race detector found nothing.
+
+## Retest of `fix/v0.1.1-bugs` (c00903a)
+
+Run with a `go.work` pointing at the local branch, before the v0.1.1 release. `go.mod`
+still requires v0.1.0. `go vet` and `go test -race` pass, and ten more runs of the
+kill, interrupt and concurrency tests had no failure (1 to 4 duplicates).
+
+| Item | v0.1.0 | Branch |
+|---|---|---|
+| 1. `count` 0 or -1 | accepted | `NewPersistentQueue` returns an error, `NewQueue` panics |
+| 2. `items` or `interval` not positive | accepted | `WithRateLimit` panics, on both queues |
+| 3. starts in the first second at 10/s | 19 | 10 |
+| 4. drain after `Serve` was cancelled | returns at once | waits for the running item, then `ErrQueueClosed` |
+
+For item 4 the context of `DrainAndShutdown` still bounds the wait.
+
+### Effect on garden-send
+
+Nothing breaks. The flags are validated before garden sees them, so a zero is still an
+error message and not a panic.
+
+Without the initial burst, a campaign takes about one `-per` interval longer:
+
+| Campaign | v0.1.0 | Branch |
+|---|---|---|
+| 100 recipients, default 10/s | 9.07s | 9.93s |
+| 100 recipients, `-rate 100` | 0.18s | 1.02s |
+| 10 recipients, `-rate 5 -per 10s` | 10.04s | 18.09s |
+
+The last line shows where it is noticeable: with a long interval, such as a provider
+quota of 100 per hour, the first messages are now spread over the whole interval. The
+sustained rate is not noticeably lower, also with uneven latency.
+
+The `Shutdown` call after `DrainAndShutdown` in `send.go` is redundant with the fix,
+but harmless, and needed while `go.mod` requires v0.1.0.
+
+### Remaining notes on the branch
+
+- Above 100/s the bucket holds 10ms of tokens: at 1000/s, 1009 items started in the
+  first second. The README FAQ still says no more than `items` jobs start within each
+  `interval`.
+- `WithRateLimit` panics, so values from a configuration file must be validated by the
+  caller. The documentation says so.
+- The other items above were not part of this retest.
