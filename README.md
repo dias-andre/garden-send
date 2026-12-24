@@ -40,6 +40,8 @@ go run . status
 - `send`: sends the pending deliveries. `send -h` lists the flags for the message,
   workers, rate limit, retries, backoff and timeout.
 - `status`: counts by status and the errors of the failed deliveries.
+- `metrics`: exports a JSON summary (counts, retries, send duration, most common
+  errors). With `-format csv`, one line per attempt.
 
 `DATABASE_URL` selects the database and `SMTP_ADDR` (or `send -smtp`) the server.
 
@@ -47,6 +49,10 @@ go run . status
 
 The `deliveries` table has an id, the recipient, a status (`pending`, `sent`,
 `failed`), the number of retries and the last error.
+It also has `created_at` and `finished_at`. Each SMTP attempt is a row of
+`delivery_attempts`, with its start, duration and error, written in the same transaction
+as the attempt. An attempt cut short by a crash is therefore not recorded, so the
+metrics cannot show duplicates.
 
 Each attempt opens a transaction, locks the row with
 `SELECT ... FOR UPDATE SKIP LOCKED` and keeps the lock while sending. The success is

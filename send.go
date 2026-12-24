@@ -25,6 +25,23 @@ type delivery struct {
 
 	// tx holds the row lock from a successful send until CommitSuccess.
 	tx pgx.Tx
+	// started and took describe that send, to be recorded with the success.
+	started time.Time
+	took    time.Duration
+}
+
+// recordAttempt stores one SMTP attempt for the metrics. It is part of the
+// transaction of the attempt, so it is lost with it if the process dies.
+func recordAttempt(ctx context.Context, tx pgx.Tx, id int64, started time.Time, took time.Duration, sendErr error) error {
+	var message *string
+	if sendErr != nil {
+		text := sendErr.Error()
+		message = &text
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO delivery_attempts (delivery_id, started_at, duration_ms, error)
+		VALUES ($1, $2, $3, $4)`, id, started, float64(took.Microseconds())/1000, message)
+	return err
 }
 
 type sendConfig struct {
@@ -94,13 +111,19 @@ func (c *campaign) deliver(d *delivery) (err error) {
 		return fmt.Errorf("lock delivery: %w", err)
 	}
 
-	if sendErr := c.send(ctx, d); sendErr != nil {
+	started := time.Now()
+	sendErr := c.send(ctx, d)
+	took := time.Since(started)
+	if sendErr != nil {
 		// recorded here because garden has no hook between retries
 		if _, err := tx.Exec(ctx, `
 			UPDATE deliveries
 			SET retries = retries + (last_error IS NOT NULL)::int, last_error = $2
 			WHERE id = $1`, d.ID, sendErr.Error()); err != nil {
 			return errors.Join(sendErr, fmt.Errorf("record error: %w", err))
+		}
+		if err := recordAttempt(ctx, tx, d.ID, started, took, sendErr); err != nil {
+			return errors.Join(sendErr, fmt.Errorf("record attempt: %w", err))
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return errors.Join(sendErr, fmt.Errorf("record error: %w", err))
@@ -109,7 +132,8 @@ func (c *campaign) deliver(d *delivery) (err error) {
 		return sendErr
 	}
 
-	d.tx = tx
+	// recorded by CommitSuccess: an error here would send the message again
+	d.tx, d.started, d.took = tx, started, took
 	return nil
 }
 
@@ -134,9 +158,12 @@ func (c *campaign) commitSuccess(ctx context.Context, d *delivery) error {
 	d.tx = nil
 	defer tx.Rollback(context.Background()) // no-op after the commit
 
+	if err := recordAttempt(ctx, tx, d.ID, d.started, d.took, nil); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE deliveries
-		SET status = 'sent', retries = retries + (last_error IS NOT NULL)::int
+		SET status = 'sent', finished_at = clock_timestamp(), retries = retries + (last_error IS NOT NULL)::int
 		WHERE id = $1`, d.ID); err != nil {
 		return err
 	}
@@ -153,7 +180,7 @@ func (c *campaign) commitFailed(ctx context.Context, d *delivery, cause error, _
 
 	// the retries column is kept by the worker, which also counts earlier runs
 	tag, err := c.pool.Exec(ctx, `
-		UPDATE deliveries SET status = 'failed', last_error = $2
+		UPDATE deliveries SET status = 'failed', last_error = $2, finished_at = clock_timestamp()
 		WHERE id = $1 AND status = 'pending'`, d.ID, cause.Error())
 	if err != nil {
 		return err

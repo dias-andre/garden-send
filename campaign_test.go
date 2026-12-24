@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -76,15 +78,15 @@ func newCampaign(t *testing.T, size int) *testCampaign {
 	u.RawQuery = query.Encode()
 
 	c := &testCampaign{t: t, url: u.String()}
-	var csv strings.Builder
-	csv.WriteString("email\n")
+	var content strings.Builder
+	content.WriteString("email\n")
 	for i := range size {
 		recipient := fmt.Sprintf("user%03d@example.com", i)
 		c.recipients = append(c.recipients, recipient)
-		csv.WriteString(recipient + "\n")
+		content.WriteString(recipient + "\n")
 	}
 	file := filepath.Join(t.TempDir(), "recipients.csv")
-	if err := os.WriteFile(file, []byte(csv.String()), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(content.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.run("import", file)
@@ -288,13 +290,52 @@ func TestRetries(t *testing.T) {
 	if out := c.run("status"); !strings.Contains(out, broken) {
 		t.Errorf("status does not list the failure:\n%s", out)
 	}
+
+	// 2 attempts for the flaky one, 3 for the broken one and 1 for the other
+	var got summary
+	if err := json.Unmarshal([]byte(c.run("metrics")), &got); err != nil {
+		t.Fatal(err)
+	}
+	d, a := got.Deliveries, got.Attempts
+	if d.Total != 3 || d.Sent != 2 || d.Failed != 1 || d.Retries != 3 {
+		t.Errorf("deliveries: %+v", d)
+	}
+	if a.Total != 6 || a.Failed != 4 || a.AverageMS == nil || len(got.Errors) != 1 || got.Errors[0].Count != 4 {
+		t.Errorf("attempts: %+v, errors: %+v", a, got.Errors)
+	}
+	lines, err := csv.NewReader(strings.NewReader(c.run("metrics", "-format", "csv"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 7 {
+		t.Errorf("%d csv lines, want a header and 6 attempts", len(lines))
+	}
+}
+
+func TestMigratesOlderDatabase(t *testing.T) {
+	c := newCampaign(t, 2)
+	// back to the schema without metrics
+	_, err := c.pool.Exec(context.Background(), `
+		DROP TABLE delivery_attempts;
+		ALTER TABLE deliveries DROP COLUMN created_at, DROP COLUMN finished_at;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got summary
+	if err := json.Unmarshal([]byte(c.run("metrics")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Deliveries.Pending != 2 || got.Attempts.Total != 0 || got.Attempts.AverageMS != nil {
+		t.Errorf("summary after the migration: %+v", got)
+	}
 }
 
 func TestImportTwice(t *testing.T) {
 	c := newCampaign(t, 3)
 	file := filepath.Join(t.TempDir(), "again.csv")
-	csv := "USER000@example.com\nnew@example.com\nnew@example.com\n"
-	if err := os.WriteFile(file, []byte(csv), 0o600); err != nil {
+	content := "USER000@example.com\nnew@example.com\nnew@example.com\n"
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

@@ -25,6 +25,7 @@ commands:
   import <file.csv>  add the recipients of a CSV file as pending deliveries
   send [flags]       send the pending deliveries (see send -h)
   status             show the state of the campaign
+  metrics [flags]    export the metrics of the campaign (see metrics -h)
 
 The database is read from DATABASE_URL, and the SMTP server of send from
 SMTP_ADDR or -smtp.`
@@ -52,6 +53,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runSend(ctx, databaseURL, args, out)
 	case "status":
 		return runStatus(ctx, databaseURL, out)
+	case "metrics":
+		return runMetrics(ctx, databaseURL, args, out)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", command, usage)
 	}

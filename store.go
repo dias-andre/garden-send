@@ -26,6 +26,27 @@ CREATE TABLE IF NOT EXISTS deliveries (
 
 CREATE UNIQUE INDEX IF NOT EXISTS deliveries_recipient_key
 	ON deliveries (lower(recipient));
+
+-- Added for the metrics. It only runs once, as ALTER TABLE locks the whole table
+-- even when there is nothing to add, which would stall a running send.
+DO $$
+BEGIN
+	IF to_regclass('delivery_attempts') IS NULL THEN
+		-- rows which already existed get the time of this migration
+		ALTER TABLE deliveries
+			ADD COLUMN IF NOT EXISTS created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+			ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
+
+		CREATE TABLE delivery_attempts (
+			id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			delivery_id BIGINT NOT NULL REFERENCES deliveries (id) ON DELETE CASCADE,
+			started_at  TIMESTAMPTZ NOT NULL,
+			duration_ms DOUBLE PRECISION NOT NULL,
+			error       TEXT
+		);
+		CREATE INDEX ON delivery_attempts (started_at);
+	END IF;
+END $$;
 `
 
 // openStore connects to the database and creates the schema if needed.
