@@ -57,7 +57,7 @@ type sendConfig struct {
 }
 
 func (c sendConfig) validate() error {
-	// garden accepts these values and then hangs or stops limiting
+	// garden panics on some of these values: report them as errors instead
 	switch {
 	case c.workers < 1:
 		return errors.New("workers must be at least 1")
@@ -236,11 +236,10 @@ func (c *campaign) run(ctx context.Context) error {
 	queue.Serve(ctx)
 
 	// Draining has its own context: ctx already stops the queue through Serve.
+	// ErrQueueClosed means ctx stopped the queue; the running attempts are done
 	err = queue.DrainAndShutdown(context.Background())
 	if errors.Is(err, garden.ErrQueueClosed) {
-		// If ctx was cancelled before the drain began, DrainAndShutdown returned
-		// without waiting for the running attempts.
-		err = queue.Shutdown(context.Background())
+		return nil
 	}
 	return err
 }

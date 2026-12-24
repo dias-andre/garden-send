@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Upgraded to garden v0.1.1 and removed the `Shutdown` call which worked around
+  its early return from `DrainAndShutdown`.
+
 ### Added
 
 - README uses `docker compose` and describes the dashboard.

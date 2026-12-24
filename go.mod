@@ -3,7 +3,7 @@ module github.com/dias-andre/garden-send
 go 1.27.0
 
 require (
-	github.com/dias-andre/garden v0.1.0
+	github.com/dias-andre/garden v0.1.1
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

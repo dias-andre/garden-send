@@ -1,6 +1,6 @@
 # garden-send
 
-A small proof of concept for [garden](https://github.com/dias-andre/garden) v0.1.0:
+A small proof of concept for [garden](https://github.com/dias-andre/garden) v0.1.1:
 it sends an e-mail campaign and uses `PersistentQueue` to keep the delivery state of
 each recipient in PostgreSQL.
 
@@ -131,8 +131,8 @@ documentation. The four bugs were reproduced with small programs:
 | 3 | The rate limiter started with a full bucket | 19 starts in the first second at 10/s |
 | 4 | `DrainAndShutdown` returned at once if `Serve` had been cancelled | A running send could be cut off on exit |
 
-garden-send works around 1, 2 and 4: it validates its flags and calls `Shutdown` after
-the drain. Testing also showed two problems in garden-send itself, both fixed: `send`
+On v0.1.0, garden-send worked around 1, 2 and 4: it validated its flags and called
+`Shutdown` after the drain. Testing also showed two problems in garden-send itself, both fixed: `send`
 exited with success when a result could not be saved, and it failed to start while
 PostgreSQL was still coming up.
 
@@ -152,8 +152,12 @@ The `PersistentQueue` API, missing from the garden README (note 18), was added t
 Nothing broke in garden-send. Without the initial burst a campaign takes about one
 `-per` interval longer: 100 recipients at 10/s went from 9.07s to 9.93s.
 
+### 3. Moved to v0.1.1
+
+garden v0.1.1 was released with the fixes and a FAQ which states the small excess of the
+limiter above 100/s. garden-send now requires it. The `Shutdown` workaround is gone; the
+flag validation stays, so that an invalid value is an error message and not a panic.
+
 ### Still open
 
-- garden-send still requires v0.1.0, so its workarounds stay until it moves to v0.1.1.
-- Above 100/s the limiter still allows a small excess (1009 starts at 1000/s).
-- Notes 5 to 17, 19 and 20 were not part of this retest.
+Notes 5 to 17, 19 and 20 of [FEEDBACK.md](FEEDBACK.md).

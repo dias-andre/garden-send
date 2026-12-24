@@ -123,3 +123,9 @@ but harmless, and needed while `go.mod` requires v0.1.0.
 - `WithRateLimit` panics, so values from a configuration file must be validated by the
   caller. The documentation says so.
 - The other items above were not part of this retest.
+
+## v0.1.1 released
+
+garden-send now requires v0.1.1. Items 1 to 4 and 18 are fixed, and the README FAQ now
+states the excess above 100/s. The `Shutdown` workaround of `send.go` was removed. Where
+this file says that `go.mod` requires v0.1.0, it describes the retest before the release.
