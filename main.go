@@ -24,6 +24,7 @@ const (
 commands:
   import <file.csv>  add the recipients of a CSV file as pending deliveries
   send [flags]       send the pending deliveries (see send -h)
+  serve [flags]      stay up and send load test campaigns on demand (see serve -h)
   status             show the state of the campaign
   metrics [flags]    export the metrics of the campaign (see metrics -h)
 
@@ -51,6 +52,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runImport(ctx, databaseURL, args, out)
 	case "send":
 		return runSend(ctx, databaseURL, args, out)
+	case "serve":
+		return runServe(ctx, databaseURL, args)
 	case "status":
 		return runStatus(ctx, databaseURL, out)
 	case "metrics":
@@ -89,32 +92,56 @@ func runImport(ctx context.Context, databaseURL string, args []string, out io.Wr
 	return nil
 }
 
+// deliveryFlags registers the flags shared by send and serve. The returned
+// function validates them and resolves the addresses.
+func deliveryFlags(flags *flag.FlagSet, config *sendConfig, workers, rate int) func(context.Context) error {
+	smtpAddress := flags.String("smtp", cmp.Or(os.Getenv("SMTP_ADDR"), "127.0.0.1:1025"), "local SMTP server")
+	from := flags.String("from", "campaign@garden-send.test", "sender address")
+	flags.IntVar(&config.workers, "workers", workers, "concurrent sends")
+	flags.IntVar(&config.retries, "retries", 3, "retries of a failed delivery")
+	flags.DurationVar(&config.backoff, "backoff", 500*time.Millisecond, "delay before the first retry, doubled on each one")
+	flags.IntVar(&config.rate, "rate", rate, "attempts allowed in each -per interval")
+	flags.DurationVar(&config.per, "per", time.Second, "rate limit interval")
+	flags.DurationVar(&config.timeout, "timeout", 10*time.Second, "limit of each SMTP attempt")
+
+	return func(ctx context.Context) error {
+		if flags.NArg() > 0 {
+			return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		}
+		if err := config.validate(); err != nil {
+			return err
+		}
+		var err error
+		if config.message.from, err = mail.ParseAddress(*from); err != nil {
+			return fmt.Errorf("-from: %w", err)
+		}
+		config.smtpAddress, err = localAddress(ctx, *smtpAddress)
+		return err
+	}
+}
+
+// signalContext is cancelled by the first signal, which also restores the
+// default behaviour, so a second one kills the process.
+func signalContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop)
+	return ctx, stop
+}
+
 func runSend(ctx context.Context, databaseURL string, args []string, out io.Writer) error {
 	var config sendConfig
 	flags := flag.NewFlagSet("send", flag.ContinueOnError)
-	smtpAddress := flags.String("smtp", cmp.Or(os.Getenv("SMTP_ADDR"), "127.0.0.1:1025"), "local SMTP server")
-	from := flags.String("from", "campaign@garden-send.test", "sender address")
+	resolve := deliveryFlags(flags, &config, 4, 10)
 	flags.StringVar(&config.message.subject, "subject", "Hello from garden-send", "message subject")
 	bodyFile := flags.String("body-file", "", "file with the plain text body")
-	flags.IntVar(&config.workers, "workers", 4, "concurrent sends")
-	flags.IntVar(&config.retries, "retries", 3, "retries of a failed delivery")
-	flags.DurationVar(&config.backoff, "backoff", 500*time.Millisecond, "delay before the first retry, doubled on each one")
-	flags.IntVar(&config.rate, "rate", 10, "attempts allowed in each -per interval")
-	flags.DurationVar(&config.per, "per", time.Second, "rate limit interval")
-	flags.DurationVar(&config.timeout, "timeout", 10*time.Second, "limit of each SMTP attempt")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
-	}
-	if err := config.validate(); err != nil {
-		return err
-	}
 
-	var err error
-	if config.message.from, err = mail.ParseAddress(*from); err != nil {
-		return fmt.Errorf("-from: %w", err)
+	ctx, stop := signalContext(ctx)
+	defer stop()
+	if err := resolve(ctx); err != nil {
+		return err
 	}
 	config.message.body = "This is a test campaign.\n"
 	if *bodyFile != "" {
@@ -123,16 +150,6 @@ func runSend(ctx context.Context, databaseURL string, args []string, out io.Writ
 			return err
 		}
 		config.message.body = string(body)
-	}
-
-	// The first signal stops cleanly. It also restores the default behaviour, so
-	// a second one kills the process.
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	context.AfterFunc(ctx, stop)
-
-	if config.smtpAddress, err = localAddress(ctx, *smtpAddress); err != nil {
-		return err
 	}
 
 	// each worker may hold one locked row, plus room for the other queries

@@ -317,7 +317,9 @@ func TestMigratesOlderDatabase(t *testing.T) {
 	// back to the schema without metrics
 	_, err := c.pool.Exec(context.Background(), `
 		DROP TABLE delivery_attempts;
-		ALTER TABLE deliveries DROP COLUMN created_at, DROP COLUMN finished_at;`)
+		ALTER TABLE deliveries DROP COLUMN created_at, DROP COLUMN finished_at, DROP COLUMN campaign_id;
+		DROP TABLE campaigns;
+		CREATE UNIQUE INDEX deliveries_recipient_key ON deliveries (lower(recipient));`)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,9 +24,6 @@ CREATE TABLE IF NOT EXISTS deliveries (
 	last_error TEXT
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS deliveries_recipient_key
-	ON deliveries (lower(recipient));
-
 -- Added for the metrics. It only runs once, as ALTER TABLE locks the whole table
 -- even when there is nothing to add, which would stall a running send.
 DO $$
@@ -45,6 +42,23 @@ BEGIN
 			error       TEXT
 		);
 		CREATE INDEX ON delivery_attempts (started_at);
+	END IF;
+
+	-- Campaigns created by serve. The imported one has no campaign_id.
+	IF to_regclass('campaigns') IS NULL THEN
+		CREATE TABLE campaigns (
+			id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			subject    TEXT NOT NULL,
+			body       TEXT NOT NULL,
+			fail_rate  DOUBLE PRECISION NOT NULL DEFAULT 0,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		);
+		ALTER TABLE deliveries
+			ADD COLUMN IF NOT EXISTS campaign_id BIGINT REFERENCES campaigns (id);
+		DROP INDEX IF EXISTS deliveries_recipient_key;
+		CREATE UNIQUE INDEX deliveries_campaign_recipient_key
+			ON deliveries (coalesce(campaign_id, 0), lower(recipient));
+		CREATE INDEX ON deliveries (campaign_id);
 	END IF;
 END $$;
 `

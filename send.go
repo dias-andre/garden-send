@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,11 @@ const dbTimeout = 10 * time.Second
 type delivery struct {
 	ID        int64
 	Recipient string
+
+	// message and failRate come from the campaign of serve. Without a message
+	// the one of the send flags is used.
+	message  *message
+	failRate float64
 
 	// tx holds the row lock from a successful send until CommitSuccess.
 	tx pgx.Tx
@@ -111,9 +117,12 @@ func (c *campaign) deliver(d *delivery) (err error) {
 		return fmt.Errorf("lock delivery: %w", err)
 	}
 
+	busyWorkers.Inc()
+	defer busyWorkers.Dec()
 	started := time.Now()
 	sendErr := c.send(ctx, d)
 	took := time.Since(started)
+	observeAttempt(took, sendErr)
 	if sendErr != nil {
 		// recorded here because garden has no hook between retries
 		if _, err := tx.Exec(ctx, `
@@ -138,13 +147,20 @@ func (c *campaign) deliver(d *delivery) (err error) {
 }
 
 func (c *campaign) send(ctx context.Context, d *delivery) error {
-	data, err := c.message.render(d.ID, d.Recipient)
+	if d.failRate > 0 && rand.Float64() < d.failRate {
+		return errors.New("simulated failure")
+	}
+	m := c.message
+	if d.message != nil {
+		m = *d.message
+	}
+	data, err := m.render(d.ID, d.Recipient)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	return sendMail(ctx, c.smtpAddress, c.message.from.Address, d.Recipient, data)
+	return sendMail(ctx, c.smtpAddress, m.from.Address, d.Recipient, data)
 }
 
 func (c *campaign) commitSuccess(ctx context.Context, d *delivery) error {
@@ -171,6 +187,7 @@ func (c *campaign) commitSuccess(ctx context.Context, d *delivery) error {
 		return err
 	}
 	c.sent.Add(1)
+	deliveriesTotal.WithLabelValues("sent").Inc()
 	return nil
 }
 
@@ -186,13 +203,15 @@ func (c *campaign) commitFailed(ctx context.Context, d *delivery, cause error, _
 		return err
 	}
 	c.failed.Add(tag.RowsAffected())
+	deliveriesTotal.WithLabelValues("failed").Add(float64(tag.RowsAffected()))
 	return nil
 }
 
-// loadPending reads without locking: each attempt locks its own row.
+// loadPending reads the imported deliveries; those of serve are left to it. It reads without locking: each attempt locks its own row.
 func loadPending(ctx context.Context, pool *pgxpool.Pool) ([]*delivery, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT id, recipient FROM deliveries WHERE status = 'pending' ORDER BY id`)
+		SELECT id, recipient FROM deliveries
+		WHERE status = 'pending' AND campaign_id IS NULL ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("load pending: %w", err)
 	}
@@ -200,6 +219,25 @@ func loadPending(ctx context.Context, pool *pgxpool.Pool) ([]*delivery, error) {
 		d := &delivery{}
 		return d, row.Scan(&d.ID, &d.Recipient)
 	})
+}
+
+// newQueue builds the queue of send and serve with the configured limits.
+func (c *campaign) newQueue(worker func(*delivery) error, hooks garden.PersistentHooks[*delivery]) (*garden.PersistentQueue[*delivery], error) {
+	// required by garden, but only Push calls it: the rows are inserted before
+	hooks.CommitPending = func(context.Context, *delivery) error {
+		return errors.New("deliveries are inserted before they reach the queue, not by Push")
+	}
+	hooks.OnHookError = func(_ context.Context, d *delivery, err error) {
+		c.unsaved.Add(1)
+		log.Printf("delivery #%d to %s: could not save the result: %v", d.ID, d.Recipient, err)
+	}
+	queue, err := garden.NewPersistentQueue(worker, c.workers, hooks)
+	if err != nil {
+		return nil, err
+	}
+	return queue.WithRetries(c.retries).
+		WithBackoff(observeBackoff(exponential(c.backoff))).
+		WithRateLimit(c.rate, c.per), nil
 }
 
 // run sends the pending deliveries. Cancelling ctx stops it cleanly: running
@@ -211,24 +249,13 @@ func (c *campaign) run(ctx context.Context) error {
 	}
 	log.Printf("sending %d pending deliveries", len(pending))
 
-	queue, err := garden.NewPersistentQueue(c.deliver, c.workers, garden.PersistentHooks[*delivery]{
-		// required by garden, but only Push calls it: import inserts the rows
-		CommitPending: func(context.Context, *delivery) error {
-			return errors.New("deliveries are added by import, not by Push")
-		},
+	queue, err := c.newQueue(c.deliver, garden.PersistentHooks[*delivery]{
 		CommitSuccess: c.commitSuccess,
 		CommitFailed:  c.commitFailed,
-		OnHookError: func(_ context.Context, d *delivery, err error) {
-			c.unsaved.Add(1)
-			log.Printf("delivery #%d to %s: could not save the result: %v", d.ID, d.Recipient, err)
-		},
 	})
 	if err != nil {
 		return err
 	}
-	queue.WithRetries(c.retries).
-		WithBackoff(exponential(c.backoff)).
-		WithRateLimit(c.rate, c.per)
 
 	if err := queue.Restore(pending...); err != nil {
 		return fmt.Errorf("restore: %w", err)

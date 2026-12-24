@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `serve` command: a long-running queue with `POST /campaigns` to trigger load test
+  campaigns, an optional `-every` generator and Prometheus metrics on `/metrics`.
+- `campaigns` table; recipients are now unique inside each campaign.
+
 ### Changed
 
 - Upgraded to garden v0.1.1 and removed the `Shutdown` call which worked around
